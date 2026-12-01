@@ -1,5 +1,7 @@
 import asyncio
 import datetime as dt
+import sys
+import warnings
 from typing import AsyncIterator, Final
 
 
@@ -16,9 +18,43 @@ class _NoValue:
 NO_VALUE: Final = _NoValue()
 
 
-def get_event_loop():
-    """Get asyncio event loop or create one if it doesn't exist."""
-    loop = asyncio.get_event_loop_policy().get_event_loop()
+if sys.version_info >= (3, 14):
+
+    def _thread_loop() -> asyncio.AbstractEventLoop | None:
+        """Return the loop set for this thread, or None (3.14+ never creates one)."""
+        try:
+            return asyncio.get_event_loop()
+        except RuntimeError:
+            return None
+
+else:
+
+    def _thread_loop() -> asyncio.AbstractEventLoop | None:
+        """Return the loop set for this thread, or None."""
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", DeprecationWarning)
+            try:
+                return asyncio.get_event_loop_policy().get_event_loop()
+            except RuntimeError:
+                return None
+
+
+def get_event_loop() -> asyncio.AbstractEventLoop:
+    """Get asyncio event loop or create one if it doesn't exist.
+
+    Prefers the running loop, then the thread's current loop if open,
+    and otherwise creates and sets a fresh event loop. Avoids the
+    Python 3.14+ RuntimeError and DeprecationWarning from
+    ``asyncio.get_event_loop_policy().get_event_loop()``.
+    """
+    try:
+        return asyncio.get_running_loop()
+    except RuntimeError:
+        pass
+    loop = _thread_loop()
+    if loop is None or loop.is_closed():
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
     return loop
 
 
